@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Realistic 3D Semiconductor Simulator</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Inter font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Load three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Load OrbitControls for 3D navigation -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- Load CSS2DRenderer for 3D labels -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/renderers/CSS2DRenderer.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #111827; /* gray-900 */
+        }
+        #canvas-container {
+            width: 100%;
+            height: 500px;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            cursor: move;
+            position: relative; /* Needed for CSS renderer */
+        }
+        canvas {
+            display: block;
+        }
+        
+        /* This holds the 3D labels */
+        .css-renderer-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* Allows mouse to click 'through' to canvas */
+        }
+        
+        /* Style for the 3D labels */
+        .label {
+            color: #fff;
+            font-family: 'Inter', sans-serif;
+            padding: 4px 8px;
+            background: rgba(0, 0, 0, 0.4);
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        .level-label {
+            color: #fff;
+            font-size: 13px;
+            font-weight: 600;
+            text-shadow: 0 0 5px #000;
+            white-space: nowrap; /* Keep labels on one line */
+        }
+
+        /* Glassmorphism card effect */
+        .glass-card {
+            background: rgba(31, 41, 55, 0.6);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        /* Custom range slider styles */
+        input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; background: #374151; border-radius: 9999px; outline: none; opacity: 0.8; transition: opacity .2s; }
+        input[type="range"]:hover { opacity: 1; }
+        input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; background: #3b82f6; border: 2px solid #ffffff; border-radius: 50%; cursor: pointer; transition: background .2s; }
+        input[type="range"]::-webkit-slider-thumb:hover { background: #2563eb; }
+
+        /* Active/Inactive button states */
+        .btn-active { background-color: #3b82f6; color: white; font-weight: 600; box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.3), 0 2px 4px -2px rgba(59, 130, 246, 0.2); }
+        .btn-inactive { background-color: #374151; color: #d1d5db; }
+        .btn-inactive:hover { background-color: #4b5563; }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-gray-900 to-indigo-900">
+
+    <div class="w-full max-w-4xl glass-card rounded-2xl shadow-2xl p-6 md:p-8">
+        
+        <h1 class="text-2xl md:text-3xl font-bold text-center text-white mb-2">
+            Realistic 3D Semiconductor Simulator
+        </h1>
+        <p class="text-center text-indigo-300 mb-6 text-sm">Drag to orbit, scroll to zoom. Now with fixed ions and thermal tracers.</p>
+
+        <!-- Container for the 3D scene -->
+        <div id="canvas-container" class="bg-gray-900 border border-gray-700 mb-6"></div>
+        
+        <!-- Legend -->
+        <div id="legend" class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2 text-xs text-gray-300 mb-6 px-2">
+            <div class="flex items-center"><span class="w-3 h-3 rounded-full mr-2" style="background-color: #00f2ea;"></span>Electron (e⁻)</div>
+            <div class="flex items-center"><span class="w-3 h-3 rounded-full mr-2" style="background-color: #ff4d4d;"></span>Hole (h⁺)</div>
+            <div class="flex items-center"><span class="w-3 h-3 rounded-full mr-2" style="background-color: #10b981;"></span>Fixed Donor Ion ($N_d^+$)</div>
+            <div class="flex items-center"><span class="w-3 h-3 rounded-full mr-2" style="background-color: #f59e0b;"></span>Fixed Acceptor Ion ($N_a^-$)</div>
+        </div>
+
+        <!-- Controls -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div class="md:col-span-3">
+                <label class="block text-sm font-medium text-gray-300 mb-2">Semiconductor Type</label>
+                <div class="grid grid-cols-3 gap-2 rounded-lg p-1 bg-gray-900/50 border border-gray-700">
+                    <button id="btn-intrinsic" class="w-full py-2 px-3 rounded-md text-sm transition-all">Intrinsic</button>
+                    <button id="btn-n-type" class="w-full py-2 px-3 rounded-md text-sm transition-all">N-Type</button>
+                    <button id="btn-p-type" class="w-full py-2 px-3 rounded-md text-sm transition-all">P-Type</button>
+                </div>
+            </div>
+            <div>
+                <label for="tempSlider" class="block text-sm font-medium text-gray-300">Temperature</label>
+                <div class="flex items-center space-x-3 mt-2">
+                    <input type="range" id="tempSlider" min="0" max="600" value="300" class="flex-1">
+                    <span id="tempValue" class="text-sm font-medium text-gray-200 w-16 text-right">300 K</span>
+                </div>
+            </div>
+            <div id="dopingControls" class="md:col-span-2">
+                <label for="dopingSlider" class="block text-sm font-medium text-gray-300">Doping Concentration</label>
+                <div class="flex items-center space-x-3 mt-2">
+                    <span class="text-sm text-gray-400">Low</span>
+                    <input type="range" id="dopingSlider" min="1" max="100" value="50" class="flex-1">
+                    <span class="text-sm text-gray-400">High</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Wait for the DOM to be fully loaded
+        window.addEventListener('DOMContentLoaded', () => {
+
+            // --- State ---
+            let state = {
+                type: 'intrinsic',
+                temp: 300,
+                doping: 50,
+            };
+
+            // --- Simulation Constants ---
+            const MAX_INTRINSIC_PARTICLES_AT_600K = 50;
+            const MAX_DOPING_PARTICLES = 250;
+            const MAX_FIXED_IONS = 100;
+            const PARTICLE_SPEED = 0.02;
+            const ELECTRON_COLOR = 0x00f2ea;
+            const HOLE_COLOR = 0xff4d4d;
+            const DONOR_ION_COLOR = 0x10b981; // emerald-500
+            const ACCEPTOR_ION_COLOR = 0xf59e0b; // amber-500
+            const THERMAL_TRACER_COLOR = 0xfacc15; // yellow-400
+            
+            // --- 3D Scene Variables ---
+            let scene, camera, renderer, controls, cssRenderer;
+            let electrons = [];
+            let holes = [];
+            let fixedDonorIons = [];
+            let fixedAcceptorIons = [];
+            let thermalTracers = [];
+            
+            let levels = {}; // To store 3D line objects
+            let bands = {}; // To store 3D plane objects
+            const container = document.getElementById('canvas-container');
+
+            // --- 3D Drawing Constants ---
+            const BAND_WIDTH = 20;
+            const BAND_DEPTH = 20;
+            const BAND_THICKNESS = 1.5;
+            const GAP_HEIGHT = 8;
+            const Y_EI = 0; // Intrinsic level is our origin (0,0,0)
+            const Y_CB_BOTTOM = Y_EI + GAP_HEIGHT / 2;
+            const Y_CB_TOP = Y_CB_BOTTOM + BAND_THICKNESS;
+            const Y_VB_TOP = Y_EI - GAP_HEIGHT / 2;
+            const Y_VB_BOTTOM = Y_VB_TOP - BAND_THICKNESS;
+            const Y_ED = Y_CB_BOTTOM - 1.0;
+            const Y_EA = Y_VB_TOP + 1.0;
+            
+            const PARTICLE_BOUNDS = {
+                x: BAND_WIDTH / 2 * 0.9,
+                z: BAND_DEPTH / 2 * 0.9,
+            };
+
+            // --- DOM Elements ---
+            const btnIntrinsic = document.getElementById('btn-intrinsic');
+            const btnNType = document.getElementById('btn-n-type');
+            const btnPType = document.getElementById('btn-p-type');
+            const tempSlider = document.getElementById('tempSlider');
+            const tempValue = document.getElementById('tempValue');
+            const dopingSlider = document.getElementById('dopingSlider');
+            const dopingControls = document.getElementById('dopingControls');
+
+            // --- 3D Initialization ---
+            function init() {
+                // Scene
+                scene = new THREE.Scene();
+                //
+
+                // Camera
+                camera = new THREE.PerspectiveCamera(75, container.clientWidth / container.clientHeight, 0.1, 1000);
+                camera.position.set(0, 5, 20);
+
+                // WebGL Renderer (for 3D objects)
+                renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                renderer.setSize(container.clientWidth, container.clientHeight);
+                renderer.setPixelRatio(window.devicePixelRatio);
+                renderer.domElement.style.position = 'absolute';
+                renderer.domElement.style.top = 0;
+                renderer.domElement.style.left = 0;
+                container.appendChild(renderer.domElement);
+                
+                // CSS2D Renderer (for labels)
+                cssRenderer = new THREE.CSS2DRenderer();
+                cssRenderer.setSize(container.clientWidth, container.clientHeight);
+                cssRenderer.domElement.className = 'css-renderer-container';
+                container.appendChild(cssRenderer.domElement);
+
+                // Controls
+                controls = new THREE.OrbitControls(camera, renderer.domElement);
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.05;
+                controls.autoRotate = true;
+                controls.autoRotateSpeed = 0.3;
+
+                // Lighting
+                scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+                const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
+                dirLight.position.set(5, 10, 7.5);
+                scene.add(dirLight);
+
+                // --- Create Static 3D Objects ---
+
+                // Conduction Band Plane
+                let bandGeo = new THREE.BoxGeometry(BAND_WIDTH, BAND_THICKNESS, BAND_DEPTH);
+                let cbMat = new THREE.MeshStandardMaterial({
+                    color: 0x3b82f6, transparent: true, opacity: 0.2, side: THREE.DoubleSide
+                });
+                bands.cb = new THREE.Mesh(bandGeo, cbMat);
+                bands.cb.position.y = Y_CB_BOTTOM + BAND_THICKNESS / 2;
+                scene.add(bands.cb);
+                add3DLabel(bands.cb, 'Conduction Band (Ec)', 'label', new THREE.Vector3(0, BAND_THICKNESS/2 + 0.5, 0));
+
+                // Valence Band Plane
+                let vbMat = new THREE.MeshStandardMaterial({
+                    color: 0xef4444, transparent: true, opacity: 0.2, side: THREE.DoubleSide
+                });
+                bands.vb = new THREE.Mesh(bandGeo, vbMat);
+                bands.vb.position.y = Y_VB_TOP - BAND_THICKNESS / 2;
+                scene.add(bands.vb);
+                add3DLabel(bands.vb, 'Valence Band (Ev)', 'label', new THREE.Vector3(0, -BAND_THICKNESS/2 - 0.5, 0));
+
+                // --- Create Dynamic 3D Level Lines ---
+                const lineGeo = new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(-BAND_WIDTH / 2, 0, 0),
+                    new THREE.Vector3(BAND_WIDTH / 2, 0, 0)
+                ]);
+                const labelOffset = new THREE.Vector3(BAND_WIDTH / 2 + 0.5, 0, 0);
+
+                // Ei (Intrinsic / Mid-Gap)
+                levels.ei = new THREE.Line(lineGeo, new THREE.LineDashedMaterial({ color: 0x6b7280, dashSize: 0.5, gapSize: 0.25 }));
+                levels.ei.computeLineDistances();
+                levels.ei.position.y = Y_EI;
+                scene.add(levels.ei);
+                add3DLabel(levels.ei, 'Ei (Mid-Gap)', 'level-label', labelOffset);
+
+                // Ef (Fermi)
+                levels.ef = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xec4899, linewidth: 2 }));
+                levels.ef.position.y = Y_EI;
+                scene.add(levels.ef);
+                levels.ef.label = add3DLabel(levels.ef, 'Ef (Fermi)', 'level-label', labelOffset);
+                levels.ef.label.element.style.color = '#ec4899';
+
+                // Ed (Donor)
+                levels.ed = new THREE.Line(lineGeo, new THREE.LineDashedMaterial({ color: DONOR_ION_COLOR, dashSize: 0.5, gapSize: 0.25 }));
+                levels.ed.computeLineDistances();
+                levels.ed.position.y = Y_ED;
+                levels.ed.visible = false;
+                scene.add(levels.ed);
+                levels.ed.label = add3DLabel(levels.ed, 'Ed (Donor)', 'level-label', labelOffset);
+                levels.ed.label.element.style.color = '#10b981';
+
+                // Ea (Acceptor)
+                levels.ea = new THREE.Line(lineGeo, new THREE.LineDashedMaterial({ color: ACCEPTOR_ION_COLOR, dashSize: 0.5, gapSize: 0.25 }));
+                levels.ea.computeLineDistances();
+                levels.ea.position.y = Y_EA;
+                levels.ea.visible = false;
+                scene.add(levels.ea);
+                levels.ea.label = add3DLabel(levels.ea, 'Ea (Acceptor)', 'level-label', labelOffset);
+                levels.ea.label.element.style.color = '#f59e0b';
+
+                // --- Event Listeners ---
+                window.addEventListener('resize', onWindowResize);
+                btnIntrinsic.addEventListener('click', () => updateType('intrinsic'));
+                btnNType.addEventListener('click', () => updateType('n-type'));
+                btnPType.addEventListener('click', () => updateType('p-type'));
+                tempSlider.addEventListener('input', onTempChange);
+                dopingSlider.addEventListener('input', onDopingChange);
+
+                // --- Initial State ---
+                updateType('intrinsic');
+            }
+
+            // --- 3D Label Helper ---
+            function add3DLabel(object, text, cssClass, offset) {
+                const div = document.createElement('div');
+                div.className = cssClass;
+                div.textContent = text;
+                const label = new THREE.CSS2DObject(div);
+                label.position.copy(offset);
+                object.add(label);
+                return label;
+            }
+
+            // --- Animation Loop ---
+            function animate() {
+                requestAnimationFrame(animate);
+                
+                updateParticles();
+                updateTracers();
+                
+                controls.update();
+                renderer.render(scene, camera);
+                cssRenderer.render(scene, camera);
+            }
+            
+            // --- Event Handlers ---
+            function onWindowResize() {
+                camera.aspect = container.clientWidth / container.clientHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(container.clientWidth, container.clientHeight);
+                cssRenderer.setSize(container.clientWidth, container.clientHeight);
+            }
+
+            function onTempChange(e) {
+                state.temp = parseInt(e.target.value);
+                tempValue.textContent = `${state.temp} K`;
+                updateState();
+            }
+
+            function onDopingChange(e) {
+                state.doping = parseInt(e.target.value);
+                updateState();
+            }
+
+            function updateType(newType) {
+                state.type = newType;
+                
+                [btnIntrinsic, btnNType, btnPType].forEach(btn => {
+                    btn.classList.remove('btn-active', 'btn-inactive');
+                    if (btn.id === `btn-${newType}`) btn.classList.add('btn-active');
+                    else btn.classList.add('btn-inactive');
+                });
+
+                dopingControls.style.display = (newType === 'intrinsic') ? 'none' : 'block';
+                
+                levels.ed.visible = (newType === 'n-type');
+                levels.ed.label.visible = (newType === 'n-type');
+                levels.ea.visible = (newType === 'p-type');
+                levels.ea.label.visible = (newType === 'p-type');
+
+                updateState();
+            }
+
+            // --- Core Logic ---
+            function updateState() {
+                updateFermiLevel();
+                updateFixedIons();
+                updateParticlePopulation();
+            }
+            
+            function updateFermiLevel() {
+                let ef_y = Y_EI;
+                const tempFactor = state.temp / 600;
+                const dopingFactor = state.doping / 100;
+
+                if (state.type === 'n-type') {
+                    // Start between Ed and CB, move toward Ei as temp increases
+                    const ef_low_temp = Y_ED + (Y_CB_BOTTOM - Y_ED) / 2 + (dopingFactor * 0.5);
+                    ef_y = ef_low_temp + (Y_EI - ef_low_temp) * tempFactor;
+                } else if (state.type === 'p-type') {
+                    // Start between Ea and VB, move toward Ei as temp increases
+                    const ef_low_temp = Y_EA - (Y_EA - Y_VB_TOP) / 2 - (dopingFactor * 0.5);
+                    ef_y = ef_low_temp + (Y_EI - ef_low_temp) * tempFactor;
+                }
+                
+                levels.ef.position.y = ef_y;
+                levels.ef.label.position.y = ef_y; // Move label with the line
+            }
+            
+            function updateFixedIons() {
+                // Clear existing ions
+                fixedDonorIons.forEach(ion => scene.remove(ion));
+                fixedAcceptorIons.forEach(ion => scene.remove(ion));
+                fixedDonorIons = [];
+                fixedAcceptorIons = [];
+                
+                const dopingFactor = state.doping / 100;
+                // Ions are "created" when an electron/hole is excited from them.
+                // This is based on temperature (ionization energy).
+                const ionizationFactor = Math.min(1, state.temp / 150); 
+                const numIons = (state.temp === 0) ? 0 : Math.floor(dopingFactor * MAX_FIXED_IONS * ionizationFactor);
+
+                if (state.type === 'n-type') {
+                    const ionGeo = new THREE.SphereGeometry(0.2, 8, 8); // Slightly larger
+                    const ionMat = new THREE.MeshBasicMaterial({ color: DONOR_ION_COLOR });
+                    for (let i = 0; i < numIons; i++) {
+                        const ion = new THREE.Mesh(ionGeo, ionMat);
+                        ion.position.set(
+                            (Math.random() - 0.5) * BAND_WIDTH * 0.9,
+                            Y_ED, // Place at the donor level
+                            (Math.random() - 0.5) * BAND_DEPTH * 0.9
+                        );
+                        fixedDonorIons.push(ion);
+                        scene.add(ion);
+                    }
+                } else if (state.type === 'p-type') {
+                    const ionGeo = new THREE.SphereGeometry(0.2, 8, 8);
+                    const ionMat = new THREE.MeshBasicMaterial({ color: ACCEPTOR_ION_COLOR });
+                    for (let i = 0; i < numIons; i++) {
+                        const ion = new THREE.Mesh(ionGeo, ionMat);
+                        ion.position.set(
+                            (Math.random() - 0.5) * BAND_WIDTH * 0.9,
+                            Y_EA, // Place at the acceptor level
+                            (Math.random() - 0.5) * BAND_DEPTH * 0.9
+                        );
+                        fixedAcceptorIons.push(ion);
+                        scene.add(ion);
+                    }
+                }
+            }
+        
+            function createParticle(type, count) {
+                const isElectron = type === 'electron';
+                const particlesArray = isElectron ? electrons : holes;
+                const color = isElectron ? ELECTRON_COLOR : HOLE_COLOR;
+                const yMin = isElectron ? Y_CB_BOTTOM : Y_VB_BOTTOM;
+                const yMax = isElectron ? Y_CB_TOP : Y_VB_TOP;
+                
+                // Clear current particles for this type
+                particlesArray.forEach(p => scene.remove(p.mesh));
+                particlesArray.length = 0;
+
+                const particleGeo = new THREE.SphereGeometry(0.15, 8, 8);
+                const particleMat = new THREE.MeshBasicMaterial({ color: color });
+
+                for (let i = 0; i < count; i++) {
+                    const mesh = new THREE.Mesh(particleGeo, particleMat);
+                    mesh.position.set(
+                        (Math.random() - 0.5) * BAND_WIDTH * 0.9,
+                        yMin + Math.random() * (yMax - yMin),
+                        (Math.random() - 0.5) * BAND_DEPTH * 0.9
+                    );
+                    
+                    const speed = PARTICLE_SPEED * (state.temp / 300);
+                    const angle = Math.random() * Math.PI * 2;
+                    
+                    particlesArray.push({
+                        mesh: mesh,
+                        vx: Math.cos(angle) * speed,
+                        vz: Math.sin(angle) * speed,
+                        vy: (Math.random() - 0.5) * speed / 2, // Slower vertical movement
+                    });
+                    scene.add(mesh);
+                }
+            }
+
+            function updateParticlePopulation() {
+                let numElectrons = 0;
+                let numHoles = 0;
+
+                const tempNorm = Math.max(1, state.temp);
+
+                // Intrinsic contribution (thermal generation)
+                // This is a simplified function to show temperature dependence
+                const intrinsicCount = Math.floor(MAX_INTRINSIC_PARTICLES_AT_600K * Math.pow(tempNorm / 600, 3) * 0.5);
+
+                if (state.type === 'intrinsic') {
+                    numElectrons = intrinsicCount;
+                    numHoles = intrinsicCount;
+                } else {
+                    const dopingParticles = Math.floor(state.doping / 100 * MAX_DOPING_PARTICLES);
+                    if (state.type === 'n-type') {
+                        // Electrons from donors + intrinsic generation
+                        numElectrons = dopingParticles + intrinsicCount;
+                        // Holes only from intrinsic generation (recombination is simplified)
+                        numHoles = intrinsicCount; 
+                    } else if (state.type === 'p-type') {
+                        // Holes from acceptors + intrinsic generation
+                        numHoles = dopingParticles + intrinsicCount;
+                        // Electrons only from intrinsic generation
+                        numElectrons = intrinsicCount; 
+                    }
+                }
+                
+                createParticle('electron', Math.min(250, numElectrons));
+                createParticle('hole', Math.min(250, numHoles));
+                updateThermalTracers();
+            }
+            
+            // --- Tracer Logic (3D representation of thermal energy/lattice vibrations) ---
+
+            function updateThermalTracers() {
+                 // Clear existing tracers
+                thermalTracers.forEach(t => scene.remove(t));
+                thermalTracers = [];
+                
+                // Tracers only exist when T > 0
+                if (state.temp > 0) {
+                    const numTracers = Math.floor(state.temp / 600 * 50);
+                    const tracerGeo = new THREE.SphereGeometry(0.1, 4, 4);
+                    const tracerMat = new THREE.MeshBasicMaterial({ 
+                        color: THERMAL_TRACER_COLOR, 
+                        transparent: true, 
+                        opacity: 0.8
+                    });
+                    
+                    const yBound = (Y_CB_TOP - Y_VB_BOTTOM) / 2;
+
+                    for (let i = 0; i < numTracers; i++) {
+                        const mesh = new THREE.Mesh(tracerGeo, tracerMat);
+                        mesh.position.set(
+                            (Math.random() - 0.5) * BAND_WIDTH * 0.9,
+                            (Math.random() - 0.5) * yBound,
+                            (Math.random() - 0.5) * BAND_DEPTH * 0.9
+                        );
+                        
+                        // Add rotational component for a shimmering effect
+                        mesh.userData = { 
+                            theta: Math.random() * Math.PI * 2, 
+                            radius: 0.5 + Math.random() * 1.5,
+                            speed: 0.05 + Math.random() * 0.1
+                        };
+                        thermalTracers.push(mesh);
+                        scene.add(mesh);
+                    }
+                }
+            }
+
+            function updateParticles(deltaTime = 1) {
+                const bounds = PARTICLE_BOUNDS;
+
+                [...electrons, ...holes].forEach(p => {
+                    const speedScale = (state.temp / 300) * 0.5;
+                    
+                    p.mesh.position.x += p.vx * speedScale * deltaTime;
+                    p.mesh.position.y += p.vy * speedScale * deltaTime;
+                    p.mesh.position.z += p.vz * speedScale * deltaTime;
+
+                    // Simple wall bounce (X and Z planes)
+                    if (p.mesh.position.x < -bounds.x || p.mesh.position.x > bounds.x) {
+                        p.vx *= -1;
+                        p.mesh.position.x = THREE.MathUtils.clamp(p.mesh.position.x, -bounds.x, bounds.x);
+                    }
+                    if (p.mesh.position.z < -bounds.z || p.mesh.position.z > bounds.z) {
+                        p.vz *= -1;
+                        p.mesh.position.z = THREE.MathUtils.clamp(p.mesh.position.z, -bounds.z, bounds.z);
+                    }
+                    
+                    // Y bounds (Conduction or Valence band)
+                    let yMin, yMax;
+                    const isElectron = electrons.includes(p);
+                    if (isElectron) {
+                        yMin = Y_CB_BOTTOM + 0.15; // particle radius
+                        yMax = Y_CB_TOP - 0.15;
+                    } else { // Hole
+                        yMin = Y_VB_BOTTOM + 0.15;
+                        yMax = Y_VB_TOP - 0.15;
+                    }
+                    
+                    if (p.mesh.position.y < yMin || p.mesh.position.y > yMax) {
+                        p.vy *= -1;
+                        p.mesh.position.y = THREE.MathUtils.clamp(p.mesh.position.y, yMin, yMax);
+                    }
+                });
+            }
+            
+            function updateTracers(deltaTime = 1) {
+                thermalTracers.forEach(t => {
+                    t.userData.theta += t.userData.speed * deltaTime;
+                    
+                    // Move in a small circle around their base position
+                    t.position.x += Math.cos(t.userData.theta) * 0.01;
+                    t.position.z += Math.sin(t.userData.theta) * 0.01;
+                    
+                    // Opacity based on temperature
+                    t.material.opacity = 0.5 + Math.sin(t.userData.theta * 5) * 0.25 * (state.temp / 600);
+                });
+            }
+
+            // --- Execute Initialization ---
+            init();
+            // Start the main loop after initialization
+            animate();
+
+        }); // END of DOMContentLoaded listener
+    </script>
+
+</body>
+</html>
